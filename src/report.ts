@@ -1,4 +1,5 @@
 import { formatQuantity } from './quantity'
+import { entryAmount, missingNutrition } from './entryDisplay'
 import { db, dateObject, labels, localDate, recordState, mapping, nutrients, shift, totals, units, type Day, type Entry, type Nutrition } from './model'
 
 export type ReportMode = 'recent'|'since'
@@ -101,7 +102,7 @@ export function createReport(rows:ReturnType<typeof reportRows>, generatedAt:Dat
     if(!foods.length) {lines.push('食品の登録なし');continue}
     lines.push('| 食品名 | 登録単位 | 数量 | 摂取量 | カロリー / タンパク質 / 脂質 / 炭水化物 |','|---|---|---:|---|---|')
     for(const entry of foods) {
-      lines.push('| '+[cell(entry.name),cell(entry.unit),entry.count,cell(amount(entry.unit,entry.count)),values(totals([entry]))].join(' | ')+' |')
+      lines.push('| '+[cell(entry.name),cell(entry.unit),entry.count,cell(entry.source==='manual'?[entryAmount(entry),missingNutrition(entry)].filter(Boolean).join('／'):amount(entry.unit,entry.count)),values(totals([entry]))].join(' | ')+' |')
       const key=JSON.stringify([entry.foodId,entry.name,entry.unit])
       const group=groups.get(key)??{entries:[],dates:new Set()}
       group.entries.push(entry)
@@ -110,6 +111,7 @@ export function createReport(rows:ReturnType<typeof reportRows>, generatedAt:Dat
     }
   }
   lines.push('','## 期間の食品集計（記録中を含む）','',
+    '自由入力は食べた分の合計値です。「未入力」と表示した栄養成分は集計上0ですが、実際の摂取量0と断定しないでください。',
     '同一食品でも記録時の名前や単位が異なる場合は別行にしています。平均数量は摂取日の平均です。',
     '| 食品名 | 登録単位 | 摂取日数 | 合計数量 | 合計摂取量 | 摂取日平均数量 | 合計カロリー / タンパク質 / 脂質 / 炭水化物 |','|---|---|---:|---:|---|---:|---|')
   for(const {entries,dates} of [...groups.values()].sort((a,b)=>b.dates.size-a.dates.size)) {

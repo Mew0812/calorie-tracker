@@ -25,3 +25,14 @@ export function parseGoal(draft:NutritionDraft):Nutrition|undefined {
   if(p===undefined||f===undefined||c===undefined)return
   return calorieGoal({p,f,c})
 }
+
+export function parseOptionalNutrition(draft:NutritionDraft):Partial<Nutrition>|undefined {
+  const result:Partial<Nutrition>={}
+  for(const key of nutrients) {
+    if(!draft[key].trim())continue
+    const value=parseNutrientInput(draft[key])
+    if(value===undefined)return
+    result[key]=value
+  }
+  return result
+}

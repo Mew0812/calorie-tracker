@@ -105,3 +105,12 @@ it('両関数のPUBLIC・anon実行権限がなくauthenticatedのみ実行で�
         expect(acl.rows.some(row => row.grantee === 0)).toBe(false);
     }
 });
+it('自由入力と未入力情報を既存のdietバックアップSQLで変更せず保存する',async()=>{
+    await asUser(bob);
+    const entry={date:'2026-11-23',foodId:'manual:sql-test',name:'料理',unit:'食べた分',count:1,source:'manual',missing:['p','f','c'],nutrition:{kcal:120,p:0,f:0,c:0}};
+    const data={...sample,entries:[entry]};
+    const id='bbbbbbbb-0000-4000-8000-000000000002';
+    expect((await append(id,'bbbbbbbb-0000-4000-8000-000000000001',bob,data)).status).toBe('saved');
+    const row=(await db.query('select backup_data from public.app_backups where id=$1',[id])).rows[0];
+    expect(row.backup_data.entries).toEqual([entry]);
+});

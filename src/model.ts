@@ -7,7 +7,7 @@ export type Kind = 'training' | 'rest'
 export type Goals = Record<Kind, Nutrition>
 export type Food = {id:string; name:string; unit:string; weight:number; image:string; nutrition:Nutrition; favorite:boolean; archived:boolean; deleted?:boolean; order:number; mode:'unit'|'100g'; input:Nutrition}
 export type FoodSet = {id:string; name:string; items:{id:string; count:number}[]; order?:number}
-export type Entry = {date:string; foodId:string; count:number; name:string; unit:string; nutrition:Nutrition}
+export type Entry = {date:string; foodId:string; count:number; name:string; unit:string; nutrition:Nutrition; source?:'manual'; missing?:Metric[]}
 export type Day = {date:string; kind:Kind; goals:Goals; completed:boolean}
 export type Revision = {id:string; date:string; goals:Goals}
 export type Settings = {id:'app'; theme:'system'|'light'|'dark'}
@@ -169,6 +169,7 @@ export async function changeQuantities(date:string, changes:FoodSet['items'], mo
     const items:Undo['items']=[]
     for(const {id,count} of changes) {
       const previous=await db.entries.get([date,id])
+      if(previous?.source==='manual')throw new Error('自由入力は専用の編集画面から変更してください。')
       const next=Math.max(0,(previous?.count??0)+count)
       if(!Number.isSafeInteger(next)) throw new Error('数量の上限を超えています。')
       const food=mode==='set'||next>(previous?.count??0) ? await db.foods.get(id) : undefined
@@ -190,6 +191,29 @@ export async function changeQuantities(date:string, changes:FoodSet['items'], mo
       await bumpAnalysisGeneration()
     }
     return {date,items}
+  })
+}
+export async function saveManualEntry(date:string,name:string,values:Partial<Nutrition>,id?:string):Promise<Entry> {
+  assertEditableDate(date)
+  name=name.trim()
+  if(!name||Array.from(name).length>200)throw new Error('食品名・料理名を200文字以内で入力してください。')
+  if(nutrients.some(key=>{const value=values[key];return value!==undefined&&(!Number.isFinite(value)||value<0||value>1000000)}))throw new Error('栄養成分は0以上1,000,000以下の数値を入力してください。')
+  return db.transaction('rw',db.days,db.entries,db.goals,db.cloudLocal,async()=>{
+    if(id&&(await db.entries.get([date,id]))?.source!=='manual')throw new Error('編集対象の自由入力が見つかりません。')
+    const entry:Entry={date,foodId:id??'manual:'+newId(),source:'manual',name,unit:'食べた分',count:1,
+      nutrition:mapping(key=>values[key]??0),missing:nutrients.filter(key=>values[key]===undefined)}
+    await db.entries.put(entry)
+    await db.days.put(recordState(await getDay(date)))
+    await bumpAnalysisGeneration()
+    return entry
+  })
+}
+export async function deleteManualEntry(date:string,id:string) {
+  assertEditableDate(date)
+  await db.transaction('rw',db.entries,db.cloudLocal,async()=>{
+    if((await db.entries.get([date,id]))?.source!=='manual')return
+    await db.entries.delete([date,id])
+    await bumpAnalysisGeneration()
   })
 }
 export function summarize(days:Day[], entries:Entry[], dates:string[]) {
@@ -235,11 +259,15 @@ const validReportHistory = (v:unknown) => obj(v) && v.id==='nutrition' &&
   (v.lastPeriod===undefined||(obj(v.lastPeriod)&&
     (v.lastPeriod.mode==='recent'||v.lastPeriod.mode==='since')&&
     dateValid(v.lastPeriod.start)&&dateValid(v.lastPeriod.end)&&v.lastPeriod.start<=v.lastPeriod.end))
+const validEntrySource=(r:ObjectValue)=>r.source===undefined?r.missing===undefined:
+  r.source==='manual'&&str(r.foodId)&&r.foodId.startsWith('manual:')&&r.foodId.length<=200&&
+  str(r.name)&&Array.from(r.name).length<=200&&r.count===1&&r.unit==='食べた分'&&Array.isArray(r.missing)&&
+  new Set(r.missing).size===r.missing.length&&r.missing.every(key=>nutrients.includes(key as Metric)&&obj(r.nutrition)&&r.nutrition[key as string]===0)
 export function validateBackup(value:unknown):Backup {
   if(!obj(value) || (value.version!==1 && value.version!==2) ||
     !list(value.foods,r=>str(r.id)&&str(r.name)&&str(r.unit)&&num(r.weight)&&imageValid(r.image)&&nutrition(r.nutrition)&&nutrition(r.input)&&typeof r.favorite==='boolean'&&typeof r.archived==='boolean'&&(r.deleted===undefined||typeof r.deleted==='boolean')&&integer(r.order)&&(r.mode==='unit'||(r.mode==='100g'&&r.weight>0)),r=>r.id) ||
     !list(value.days,r=>dateValid(r.date)&&(r.kind==='rest'||r.kind==='training')&&goalPair(r.goals)&&typeof r.completed==='boolean',r=>r.date) ||
-    !list(value.entries,r=>dateValid(r.date)&&str(r.foodId)&&str(r.name)&&str(r.unit)&&integer(r.count)&&r.count>0&&nutrition(r.nutrition),r=>JSON.stringify([r.date,r.foodId])) ||
+    !list(value.entries,r=>dateValid(r.date)&&str(r.foodId)&&str(r.name)&&str(r.unit)&&integer(r.count)&&r.count>0&&nutrition(r.nutrition)&&validEntrySource(r),r=>JSON.stringify([r.date,r.foodId])) ||
     !list(value.sets,r=>str(r.id)&&str(r.name)&&(r.order===undefined||integer(r.order))&&list(r.items,x=>str(x.id)&&integer(x.count)&&x.count>0,x=>x.id),r=>r.id) ||
     !list(value.goals,r=>str(r.id)&&dateValid(r.date)&&goalPair(r.goals),r=>r.id) ||
     !(value.settings===undefined || validSettings(value.settings)) ||
@@ -247,7 +275,7 @@ export function validateBackup(value:unknown):Backup {
   const data={...value,reportHistory:value.version===2?value.reportHistory:undefined} as Backup
   const foods=new Set(data.foods.map(food=>food.id))
   const dates=new Set(data.days.map(day=>day.date))
-  if(data.entries.some(entry=>!dates.has(entry.date)||!foods.has(entry.foodId))||data.sets.some(set=>set.items.some(item=>!foods.has(item.id)))) throw new Error('バックアップ内の参照先が見つかりません。')
+  if(data.entries.some(entry=>!dates.has(entry.date)||(entry.source!=='manual'&&!foods.has(entry.foodId)))||data.sets.some(set=>set.items.some(item=>!foods.has(item.id)))) throw new Error('バックアップ内の参照先が見つかりません。')
   return data
 }
 export async function restore(value:unknown) {

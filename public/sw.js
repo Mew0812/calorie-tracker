@@ -42,6 +42,8 @@ self.addEventListener('fetch', event => {
   if (!isShell && !assetUrls.has(url.href)) return
   event.respondWith((async () => {
     const cache = await caches.open(cacheName)
-    return await cache.match(isShell ? root : event.request) || fetch(event.request)
+    // Only exact build asset/shell URLs reach here. Preview hosts may add Vary: Origin;
+    // the same immutable asset must remain available to both module and normal requests.
+    return await cache.match(isShell ? root : event.request, {ignoreVary:true}) || fetch(event.request)
   })())
 })

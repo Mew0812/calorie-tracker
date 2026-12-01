@@ -85,3 +85,10 @@
 .food-sets .set-undo{min-width:0;min-height:44px;padding:4px;font-size:12px;line-height:1.4;text-align:right;justify-content:flex-end}
 .create-fab{position:fixed;z-index:3;right:max(16px,env(safe-area-inset-right));bottom:calc(76px + env(safe-area-inset-bottom));width:60px;height:60px;border-radius:18px;padding:0;box-shadow:0 6px 20px #173a7940}
 main.with-create-fab{padding-bottom:calc(158px + env(safe-area-inset-bottom))}
+.manual-entry{display:flex;align-items:center;gap:6px;padding:8px 10px;min-width:0;margin-top:8px}
+.manual-info{flex:1;min-width:0;text-align:left;padding:4px;background:transparent;border:0;display:grid;gap:5px}
+.manual-info strong{overflow-wrap:anywhere}.manual-info .meal-nutrients{font-size:12px}
+.manual-entry>.icon{flex:none;min-width:44px;min-height:44px}
+.manual-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.manual-form{margin-top:10px;min-width:0}.manual-form label,.manual-fields input{min-width:0}
+.manual-entries>.section-title{gap:8px}.manual-entries>.section-title>.icon{min-width:44px;min-height:44px}
