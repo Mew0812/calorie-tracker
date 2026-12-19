@@ -24,3 +24,12 @@ it('空・全て0・過去日のスナップショットを扱う',()=>{
   expect(rows[0].value.c).toBe(0)
   expect(rows[0].value.f).toBe(12)
 })
+
+it('各項目の割合は最多食品でなく全摂取量を分母にする',()=>{
+  for(const metric of ['kcal','p','f','c'] as const){
+    const rows=mealRanking(entries,metric)
+    expect(rows.reduce((sum,row)=>sum+row.share,0)).toBeCloseTo(100)
+  }
+  expect(mealRanking(entries,'f')[0].share).toBe(60)
+  expect(mealRanking([entries[0]],'c')[0].share).toBe(0)
+})

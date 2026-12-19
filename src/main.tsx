@@ -1,3 +1,4 @@
+import { useScreenData } from './screenData'
 import { useSettingsNavigation } from './settingsNavigation'
 import { useEdgeBack } from './edgeBack'
 import AppIcon from './AppIcon'
@@ -5,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { liveQuery } from 'dexie'
 import { Activity, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronLeft, ChevronRight, ClipboardList, Dumbbell, Layers, Minus, Plus, Settings as Gear, Star, Trash2, Utensils, X } from 'lucide-react'
-import { backupReminderDue, refreshDayStates, recordState, changeQuantities, dateObject, db, deleteFood, fmt, goalAt, initialGoals, localDate, newId, periodDates, restore, saveGoals, saveSet, shift, snapshot, sortFoods, sortSets, totals, updateDay, validateBackup, zero, type Food, type FoodSet, type Metric, type Settings, type Undo } from './model'
+import { backupReminderDue, refreshDayStates, recordState, changeQuantities, dateObject, db, deleteFood, fmt, goalAt, initialGoals, localDate, newId, periodDates, saveGoals, saveSet, shift, snapshot, totals, updateDay, validateBackup, zero, type Food, type FoodSet, type Metric, type Settings, type Undo } from './model'
 import { formatQuantity } from './quantity'
 import ManualEntries from './ManualEntries'
 import { entryAmount } from './entryDisplay'
@@ -27,8 +28,6 @@ type Tab=typeof tabs[number][0]
 const blankFood=():Food=>({id:newId(),name:'',unit:'',weight:0,image:'',nutrition:zero,input:zero,mode:'unit',favorite:false,archived:false,order:0})
 
 function App() {
-  const [data,setData]=useState<Awaited<ReturnType<typeof snapshot>>>()
-  const cloud=useCloudBackup(!!data)
   const [dismissedReminder,setDismissedReminder]=useState('')
   const [today,setToday]=useState(localDate)
   const [calendarDate,setCalendarDate]=useState(today)
@@ -55,22 +54,27 @@ function App() {
   const markIconDirty=useCallback((dirty:boolean)=>{iconDirty.current=dirty},[])
   const operationBusy=useRef(false)
   const [busy,setBusy]=useState(false)
-  const fail=(error:unknown)=>setNote(error instanceof Error?error.message:String(error))
+  const fail=useCallback((error:unknown)=>setNote(error instanceof Error?error.message:String(error)),[])
   const blocked=()=>busy||manualDirty.current||!!foodEdit||!!setEdit||!!foodDelete||!!pendingBackup||mealOpen||
     document.activeElement?.matches('input,textarea,select,[contenteditable="true"]')||
     settingsView==='backup'&&(!!document.querySelector('.cloud-backup fieldset:disabled')||Array.from(document.querySelectorAll<HTMLInputElement|HTMLSelectElement>('.cloud-backup input,.cloud-backup select')).some(field=>!!field.value))||
     settingsView==='icon'&&iconDirty.current||settingsView==='goals'&&JSON.stringify(goals)!==goalBaseline.current
   const {view:settingsView,open:openSettings,back:backSettings,leave:leaveSettings}=useSettingsNavigation(blocked,()=>{
-    setTab('設定');setCalendarEditing(false);setMealOpen(false);iconDirty.current=false;window.scrollTo(0,0)
+    setTab('設定');setCalendarEditing(false);setMealOpen(false);iconDirty.current=false
   })
   const date=tab==='設定'&&settingsView==='history'?calendarDate:today
   useEdgeBack(tab==='設定'&&settingsView!=='main',blocked,()=>backSettings())
+  const data=useScreenData(tab==='分析'?'all':date,fail)
+  const cloud=useCloudBackup(!!data)
   useEffect(()=>{
-    const sub=liveQuery(snapshot).subscribe({next:setData,error:fail})
-    return ()=>sub.unsubscribe()
-  },[])
-  useEffect(()=>{
-    const check=()=>{const current=localDate();setToday(current);void refreshDayStates(current).catch(fail)}
+    let checked=''
+    const check=()=>{
+      const current=localDate()
+      if(current===checked)return
+      checked=current
+      setToday(current)
+      void refreshDayStates(current).catch(error=>{checked='';fail(error)})
+    }
     check()
     const timer=window.setInterval(check,15000)
     const midnight=window.setTimeout(check,Math.max(1,new Date(today+'T00:00:00+09:00').getTime()+86400000-Date.now()+20))
@@ -90,14 +94,18 @@ function App() {
     setBusy(true)
     run(async()=>{try{await action()}finally{operationBusy.current=false;setBusy(false)}})
   }
-  const foods=sortFoods((data?.foods??[]).filter(food=>!food.deleted))
-  const active=foods.filter(food=>!food.archived)
+  const foods=data?.foods??[]
+  const active=data?.active??[]
   const entries=(data?.entries??[]).filter(entry=>entry.date===date)
-  const savedDay=data?.days.find(item=>item.date===date)
+  const byId=new Map(entries.map(row=>[row.foodId,row]))
+  const activeIds=new Set(active.map(food=>food.id))
+  const dayIndex=new Map(data?.days.map(day=>[day.date,day]))
+  const savedDay=dayIndex.get(date)
   const day=savedDay?recordState(savedDay,today):undefined
   const goal=(day?.goals??applicable)[day?.kind??'rest']
   const used=totals(entries)
-  const sets=sortSets(data?.sets??[])
+  const sets=data?.sets??[]
+  const availableIds=new Set(foods.map(food=>food.id))
   const calendar=periodDates(month,true)
   const navigate=(next:Tab)=>{
     leaveSettings()
@@ -108,22 +116,22 @@ function App() {
       <div className="day-type"><button aria-pressed={day?.kind!=='training'}  onClick={()=>run(()=>updateDay(date,{kind:'rest'}))}>休養日</button><button aria-pressed={day?.kind==='training'}  onClick={()=>run(()=>updateDay(date,{kind:'training'}))}><Dumbbell size={15}/>筋トレ日</button></div>
       <NutritionCard used={used} goal={goal} open={()=>setMealOpen(true)}/>
       <section className="block food-sets"><PanelTitle icon={Layers} title="食品セット" action={undo?.date===date&&<button className="link set-undo" disabled={busy} onClick={()=>exclusive(async()=>{await changeQuantities(date,undo.items.map(row=>({...row,count:-row.count})),'undo');setUndo(undefined)})}>直前の追加を取り消す</button>}/>
-        {sets.length>0&&<div className="scroll-row">{sets.map(item=><button className="set card" disabled={busy||!item.items.length||item.items.some(row=>!foods.some(food=>food.id===row.id))} key={item.id} onClick={()=>exclusive(async()=>{const result=await changeQuantities(date,item.items,'set');setUndo(result)})}><span className="tile-icon"><Layers size={19}/></span><strong>{item.name}</strong></button>)}
+        {sets.length>0&&<div className="scroll-row">{sets.map(item=><button className="set card" disabled={busy||!item.items.length||item.items.some(row=>!availableIds.has(row.id))} key={item.id} onClick={()=>exclusive(async()=>{const result=await changeQuantities(date,item.items,'set');setUndo(result)})}><span className="tile-icon"><Layers size={19}/></span><strong>{item.name}</strong></button>)}
         </div>}
       </section>
       <ManualEntries key={date} date={date} entries={entries.filter(entry=>entry.source==='manual')} onDirty={markManualDirty}/>
       <section className="block"><PanelTitle icon={Utensils} title="食品一覧"/>
       <div className="food-grid">{active.map(food=>{
-        const recorded=entries.find(entry=>entry.foodId===food.id)
+        const recorded=byId.get(food.id)
         const count=recorded?.count??0
         const FoodInfo=date===today?'button':'div'
         const name=recorded?.name??food.name
         const nutrition=recorded?.nutrition??food.nutrition
         const unit=recorded?.unit??food.unit
-        return <article className="card food" key={food.id}><FoodInfo className="food-info" onClick={date===today?()=>setFoodEdit(food):undefined}>{food.image?<img className="thumb" src={food.image} alt=""/>:<span className="thumb"><Utensils size={23}/></span>}<span><strong>{name} {food.favorite&&<Star size={13} className="star" fill="currentColor"/>}</strong><small>{fmt(nutrition.kcal)} kcal / {unit}</small></span></FoodInfo><div className="stepper"><button aria-label={name+'を1減らす'} disabled={!count} onClick={()=>run(()=>changeQuantities(date,[{id:food.id,count:-1}]))}><Minus size={19}/></button><output aria-label={name+'の数量'}>{count}</output><button aria-label={name+'を1増やす'}  onClick={()=>run(()=>changeQuantities(date,[{id:food.id,count:1}]))}><Plus size={19}/></button></div></article>
+        return <article className="card food" key={food.id}><FoodInfo className="food-info" onClick={date===today?()=>setFoodEdit(food):undefined}>{food.image?<img loading="lazy" decoding="async" className="thumb" src={food.image} alt=""/>:<span className="thumb"><Utensils size={23}/></span>}<span><strong>{name} {food.favorite&&<Star size={13} className="star" fill="currentColor"/>}</strong><small>{fmt(nutrition.kcal)} kcal / {unit}</small></span></FoodInfo><div className="stepper"><button aria-label={name+'を1減らす'} disabled={!count} onClick={()=>run(()=>changeQuantities(date,[{id:food.id,count:-1}]))}><Minus size={19}/></button><output aria-label={name+'の数量'}>{count}</output><button aria-label={name+'を1増やす'}  onClick={()=>run(()=>changeQuantities(date,[{id:food.id,count:1}]))}><Plus size={19}/></button></div></article>
       })}</div>
       {!active.length&&<div className="empty card"><span className="tile-icon"><Utensils size={22}/></span><h3>よく食べる食品を登録</h3><p>下部メニューの「食品」から登録できます。</p></div>}
-      {entries.filter(entry=>entry.source!=='manual'&&!active.some(food=>food.id===entry.foodId)).map(entry=><div className="card archived-entry" key={entry.foodId}><span>{entry.name} · {formatQuantity(entry.unit,entry.count)}</span><button  onClick={()=>run(()=>changeQuantities(date,[{id:entry.foodId,count:-1}]))} aria-label={entry.name+'を1減らす'}><Minus size={18}/></button>{(date<today||foods.some(food=>food.id===entry.foodId&&food.archived))&&<button aria-label={entry.name+'を1増やす'} onClick={()=>run(()=>changeQuantities(date,[{id:entry.foodId,count:1}]))}><Plus size={18}/></button>}</div>)}
+      {entries.filter(entry=>entry.source!=='manual'&&!activeIds.has(entry.foodId)).map(entry=><div className="card archived-entry" key={entry.foodId}><span>{entry.name} · {formatQuantity(entry.unit,entry.count)}</span><button  onClick={()=>run(()=>changeQuantities(date,[{id:entry.foodId,count:-1}]))} aria-label={entry.name+'を1減らす'}><Minus size={18}/></button>{(date<today||foods.some(food=>food.id===entry.foodId&&food.archived))&&<button aria-label={entry.name+'を1増やす'} onClick={()=>run(()=>changeQuantities(date,[{id:entry.foodId,count:1}]))}><Plus size={18}/></button>}</div>)}
       </section>
   </>
   const detail=<><NutritionCard used={used} goal={goal}/><section className="card detail"><PanelTitle icon={ClipboardList} title="記録の詳細"/><p>{status(day)} · {day?.kind==='training'?'筋トレ日':'休養日'} · 目標との差 {day?signed(used.kcal-goal.kcal)+' kcal':'—'}</p>{entries.map(entry=><div className="detail-row" key={entry.foodId}><span>{entry.name}</span><strong>{entryAmount(entry)}</strong></div>)}{!entries.length&&<p className="muted">食品の記録はありません。</p>}</section></>
@@ -141,10 +149,10 @@ function App() {
     {tab==='設定'&&settingsView==='history'&&<>
       <h1>履歴</h1>
       <section className="card calendar"><div className="calendar-head"><button className="icon" aria-label="前の月" onClick={()=>setMonth(shift(month,-1).slice(0,7)+'-01')}><ChevronLeft/></button><strong>{dateObject(month).toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'long'})}</strong><button className="icon" aria-label="次の月" onClick={()=>setMonth(shift(calendar.at(-1)!,1))}><ChevronRight/></button></div>
-      <div className="calendar-grid">{['月','火','水','木','金','土','日'].map(value=><span key={value}>{value}</span>)}{Array.from({length:(new Date(month+'T00:00:00Z').getUTCDay()+6)%7},(_,i)=><span key={'blank'+i}/>)}{calendar.map(value=>{const saved=data?.days.find(x=>x.date===value);const record=saved?recordState(saved,today):undefined;return <button key={value} aria-pressed={date===value} aria-label={dayLabel(value)+' '+status(record)} disabled={value>today} onClick={()=>{setCalendarDate(value);setCalendarEditing(false);setMealOpen(false)}}>{Number(value.slice(-2))}<i>{record?.completed?<Check size={13}/>:record?'●':''}</i></button>})}</div></section>
-      <div className="section-title"><h2>{dayLabel(date)}</h2><button className="link" disabled={date>today} onClick={()=>setCalendarEditing(value=>!value)}>{calendarEditing?'詳細に戻る':'この日の記録を編集'}</button></div>{calendarEditing&&date<=today?recordEditor:detail}
+      <div className="calendar-grid">{['月','火','水','木','金','土','日'].map(value=><span key={value}>{value}</span>)}{Array.from({length:(new Date(month+'T00:00:00Z').getUTCDay()+6)%7},(_,i)=><span key={'blank'+i}/>)}{calendar.map(value=>{const saved=dayIndex.get(value);const record=saved?recordState(saved,today):undefined;return <button key={value} aria-pressed={date===value} aria-label={dayLabel(value)+' '+status(record)} disabled={value>today} onClick={()=>{setCalendarDate(value);setCalendarEditing(false);setMealOpen(false)}}>{Number(value.slice(-2))}<i>{record?.completed?<Check size={13}/>:record?'●':''}</i></button>})}</div></section>
+      <div className="section-title"><h2>{dayLabel(date)}</h2><button className="link" disabled={date>today} onClick={()=>{setCalendarEditing(value=>!value);requestAnimationFrame(()=>document.querySelector('.calendar')?.scrollIntoView({block:'start'}))}}>{calendarEditing?'詳細に戻る':'この日の記録を編集'}</button></div>{calendarEditing&&date<=today?recordEditor:detail}
     </>}
-    {tab==='分析'&&<AnalysisScreen {...{today,data,period,setPeriod,monthly,setMonthly,metric,setMetric}}/>}
+    {tab==='分析'&&data?.scope==='all'&&<AnalysisScreen {...{today,data,period,setPeriod,monthly,setMonthly,metric,setMetric}}/>}
     {tab==='食品'&&<>
       <div className="section-title"><h1>食品管理</h1></div>
       <div className="segment"><button aria-pressed={foodView==='active'} onClick={()=>setFoodView('active')}>食品</button><button aria-pressed={foodView==='sets'} onClick={()=>setFoodView('sets')}>セット</button><button aria-pressed={foodView==='archive'} onClick={()=>setFoodView('archive')}>アーカイブ</button></div>
@@ -158,7 +166,7 @@ function App() {
       {settingsView==='backup'&&<section className="card detail">
         <button className="primary" disabled={!data} onClick={()=>run(async()=>{
           if(!data)return
-          const file=new File([JSON.stringify(data,null,2)],'mydiet-'+localDate()+'.json',{type:'application/json'})
+          const file=new File([JSON.stringify(await snapshot(),null,2)],'mydiet-'+localDate()+'.json',{type:'application/json'})
           const shareData={files:[file]}
           if(navigator.share&&navigator.canShare?.(shareData)){
             try {await navigator.share(shareData)}
@@ -197,7 +205,7 @@ function App() {
       </>}
       <div className="row"><button disabled={busy} onClick={()=>setFoodDelete(undefined)}>キャンセル</button><button className="danger" disabled={busy} onClick={()=>exclusive(async()=>{await deleteFood(foodDelete.id);setFoodDelete(undefined)})}>削除する</button></div>
     </Modal>}
-    {pendingBackup&&<Modal title="復元の確認" close={()=>setPendingBackup(undefined)}><p>現在の端末内データを、食品 {pendingBackup.foods.length} 件と記録 {pendingBackup.days.length} 日分を含むバックアップで置き換えます。</p><button className="primary wide" disabled={busy} onClick={()=>exclusive(async()=>{await restore(pendingBackup);setPendingBackup(undefined);setUndo(undefined)})}>復元する</button></Modal>}
+    {pendingBackup&&<Modal title="復元の確認" close={()=>setPendingBackup(undefined)}><p>現在の端末内データを、食品 {pendingBackup.foods.length} 件と記録 {pendingBackup.days.length} 日分を含むバックアップで置き換えます。</p><button className="primary wide" disabled={busy} onClick={()=>exclusive(async()=>{await restoreCloudBackup(pendingBackup,'json:before-restore');setPendingBackup(undefined);setUndo(undefined)})}>復元する</button></Modal>}
     {note&&!foodEdit&&!setEdit&&!foodDelete&&!pendingBackup&&<div className="toast" role="status">{note}<button aria-label="通知を閉じる" onClick={()=>setNote('')}><X size={17}/></button></div>}
   </ErrorNotice.Provider>
 }

@@ -1,3 +1,4 @@
+import { foodImage } from './foodImage'
 import { useState } from 'react'
 import { X } from 'lucide-react'
 import { fmt, labels, mapping, nutrients, units, type Food, type FoodSet } from './model'
@@ -16,18 +17,20 @@ export function FoodEditor({food,save,close,fail}:{food:Food;save:(food:Food)=>v
     :mapping(key=>(parseNutrientInput(inputText[key])??0)*(draft.mode==='100g'?food.weight/100:1))
   return <Modal title={food.name?'食品を編集':'食品を登録'} close={close}><form onSubmit={e=>{
     e.preventDefault()
-    if(input&&!needsWeight&&draft.name.trim()&&draft.unit.trim())save({...draft,name:draft.name.trim(),input,nutrition})
+    if(!reading&&input&&!needsWeight&&draft.name.trim()&&draft.unit.trim())save({...draft,name:draft.name.trim(),input,nutrition})
   }}>
     <label>食品名<input required maxLength={80} value={draft.name} onChange={e=>set({...draft,name:e.target.value})}/></label>
     <label>単位<input required maxLength={20} value={draft.unit} onChange={e=>set({...draft,unit:e.target.value})}/></label>
-    <label>食品画像<input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/heic,image/heif" onChange={e=>{
+    <label>食品画像<input type="file" disabled={reading} accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/heic,image/heif" onChange={e=>{
       const file=e.target.files?.[0]; if(!file)return
       if(!/^image\/(png|jpeg|webp|gif|avif|heic|heif)$/i.test(file.type)||file.size>5*1024*1024){fail(new Error('対応する5 MB以下の画像を選択してください。'));return}
-      const reader=new FileReader();setReading(true)
-      reader.onload=()=>{set(current=>({...current,image:String(reader.result)}));setReading(false)}
-      reader.onerror=()=>{setReading(false);fail(new Error('画像を読み込めませんでした。'))};reader.readAsDataURL(file)
+      e.target.value=''
+      setReading(true)
+      void foodImage(file).then(image=>set(current=>({...current,image})))
+        .catch(()=>fail(new Error('画像を変換できませんでした。別の画像を選択してください。')))
+        .finally(()=>setReading(false))
     }}/></label>
-    {draft.image&&<div className="row"><img className="thumb" src={draft.image} alt="食品画像"/><button type="button" onClick={()=>set({...draft,image:''})}>画像を外す</button></div>}
+    {draft.image&&<div className="row"><img className="thumb" src={draft.image} alt="食品画像"/><button type="button" disabled={reading} onClick={()=>set({...draft,image:''})}>画像を外す</button></div>}
     <div className="segment"><button type="button" aria-pressed={draft.mode==='unit'} onClick={()=>set({...draft,mode:'unit'})}>1単位あたり</button><button type="button" aria-pressed={draft.mode==='100g'} disabled={!hasWeight} onClick={()=>set({...draft,mode:'100g'})}>100gあたり</button></div>
     {!hasWeight&&<small>100gあたりの換算には保存済みの重量が必要です。1単位あたりの栄養成分を入力してください。</small>}
     <NutrientFields value={inputText} change={setInputText}/>

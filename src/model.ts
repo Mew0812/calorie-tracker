@@ -218,9 +218,18 @@ export async function deleteManualEntry(date:string,id:string) {
 }
 export function summarize(days:Day[], entries:Entry[], dates:string[]) {
   const today=localDate()
+  const byDate=new Map(days.map(day=>[day.date,day]))
+  const groups=new Map<string,Entry[]>()
+  const wanted=new Set(dates)
+  for(const entry of entries){
+    if(!wanted.has(entry.date))continue
+    const group=groups.get(entry.date)??[]
+    group.push(entry)
+    groups.set(entry.date,group)
+  }
   return dates.flatMap(date=>{
-    const day=days.find(item=>item.date===date)
-    return day ? [{...recordState(day,today),total:totals(entries.filter(entry=>entry.date===date))}] : []
+    const day=byDate.get(date)
+    return day ? [{...recordState(day,today),total:totals(groups.get(date)??[])}] : []
   })
 }
 export const average = (rows:ReturnType<typeof summarize>) => {

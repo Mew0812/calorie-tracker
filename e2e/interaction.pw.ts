@@ -28,6 +28,7 @@ test('floating creation button respects food, set and archive tabs and stays abo
     await page.getByRole('button',{name:'保存する',exact:true}).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
   }
+  await expect(page.locator('.compact-manage-row')).toHaveCount(8)
   await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight))
   expect((await fab.boundingBox())!.y).toBe(first!.y)
   expect((await page.locator('.compact-manage-row').last().boundingBox())!.y+(await page.locator('.compact-manage-row').last().boundingBox())!.height).toBeLessThan((await fab.boundingBox())!.y)

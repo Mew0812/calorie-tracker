@@ -6,7 +6,12 @@ export function useSettingsNavigation(isDirty:()=>boolean,onChange:()=>void) {
   const current=useRef<SettingsView>('main'),guard=useRef(isDirty),changed=useRef(onChange)
   const moving=useRef(false),explicit=useRef(false),restoring=useRef(false),timer=useRef<number|undefined>(undefined)
   guard.current=isDirty;changed.current=onChange
-  function apply(next:SettingsView){current.current=next;setView(next);changed.current()}
+  const settingsScroll=useRef(0)
+  function apply(next:SettingsView){
+    if(current.current==='main')settingsScroll.current=window.scrollY
+    current.current=next;setView(next);changed.current()
+    requestAnimationFrame(()=>{if(current.current===next)window.scrollTo(0,next==='main'?settingsScroll.current:0)})
+  }
   function settle(){window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>{moving.current=false},250)}
   useEffect(()=>{
     if(detail(window.history.state?.mydietView)) {

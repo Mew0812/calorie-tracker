@@ -50,10 +50,11 @@ export default function LongPressList<T extends Row>({items,open,move,render,run
     const valid=active&&target&&target.id!==active.id&&target.group===active.group
     const rect=event.active.rect.current.translated
     const value=valid&&event.over?{id:target.id,after:!!rect&&rect.top+rect.height/2>event.over.rect.top+event.over.rect.height/2}:undefined
+    if(!event.over)return
     insertionRef.current=value;setInsertion(value)
   }
   function clear(){setActive(undefined);setInsertion(undefined);insertionRef.current=undefined;suppressClick.current=Date.now()+400}
-  return <DndContext sensors={sensors} collisionDetection={args=>closestCenter({...args,
+  return <DndContext autoScroll={{threshold:{x:0,y:0.16},acceleration:8}} sensors={sensors} collisionDetection={args=>closestCenter({...args,
     droppableContainers:args.droppableContainers.filter(item=>item.data.current?.group===active?.group)})}
     onDragStart={event=>{suppressClick.current=Infinity;setActive(items.find(item=>item.id===event.active.id))}}
     onDragMove={update} onDragOver={update} onDragCancel={clear}
